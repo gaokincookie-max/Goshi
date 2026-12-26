@@ -1,0 +1,54 @@
+/* Firebase is loaded only for online play. The offline game requires no network. */
+const OnlineTransport = (() => {
+  const prefix='goshi-rooms-v1';
+  const configured=c=>!!(c&&c.apiKey&&c.projectId&&c.databaseURL&&c.appId);
+  let cached=null;
+  async function firebase(config){
+    if(!configured(config))throw Error('Firebase の接続設定がありません。');
+    const key=JSON.stringify(config);
+    if(cached?.key===key)return cached.transport;
+    const base='https://www.gstatic.com/firebasejs/13.5.1/';
+    const [app,auth,db]=await Promise.all([import(base+'firebase-app.js'),import(base+'firebase-auth.js'),import(base+'firebase-database.js')]);
+    const name='goshi-'+config.projectId;
+    const instance=app.getApps().find(x=>x.name===name)||app.initializeApp(config,name);
+    const a=auth.getAuth(instance);
+    await a.authStateReady();
+    if(!a.currentUser)await auth.signInAnonymously(a);
+    const database=db.getDatabase(instance),ref=code=>db.ref(database,prefix+'/'+code);
+    const transport={
+      uid:a.currentUser.uid,
+      async read(code){return (await db.get(ref(code))).val();},
+      async change(code,fn){
+        // Prime the transaction cache; an initial null snapshot must not reject a valid existing room.
+        await db.get(ref(code));
+        const x=await db.runTransaction(ref(code),r=>fn(r),{applyLocally:false});
+        return {committed:x.committed,room:x.snapshot.val()};
+      },
+      watch(code,fn,err){return db.onValue(ref(code),s=>fn(s.val()),err);},
+      connection(fn){return db.onValue(db.ref(database,'.info/connected'),s=>fn(s.val()===true));}
+    };
+    cached={key,transport};return transport;
+  }
+  function local(){
+    // Two independent tabs on the same origin only. Not a network service.
+    const p='goshi-local-test-v1:',key='goshi-local-uid-v1';
+    let uid=sessionStorage.getItem(key);
+    if(!uid){uid='local-'+crypto.randomUUID();sessionStorage.setItem(key,uid);}
+    const read=code=>JSON.parse(localStorage.getItem(p+code)||'null');
+    const channel=new BroadcastChannel('goshi-local-test-v1');
+    const change=async(code,fn)=>{
+      const apply=()=>{
+        const next=fn(read(code));if(next===undefined)return {committed:false,room:read(code)};
+        localStorage.setItem(p+code,JSON.stringify(next));channel.postMessage({code});return {committed:true,room:next};
+      };
+      if(!navigator.locks)throw Error('このブラウザではローカル通信テストを利用できません。');
+      return navigator.locks.request(p+code,apply);
+    };
+    return {uid,read:async code=>read(code),change,watch(code,fn){
+      const cb=e=>{if(e.data?.code===code)fn(read(code));};
+      channel.addEventListener('message',cb);queueMicrotask(()=>fn(read(code)));
+      return ()=>channel.removeEventListener('message',cb);
+    },connection(fn){fn(true);return ()=>{};},close(){channel.close();}};
+  }
+  return {configured,firebase,local};
+})();
