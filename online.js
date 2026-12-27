@@ -10,7 +10,19 @@ function onlineDisconnect(){
   netRequest++;netUnwatch?.();netUnconnect?.();netUnwatch=netUnconnect=null;
   netTransport?.close?.();netTransport=null;net=null;netRoom=null;netKit=null;netConnected=false;netSending=false;netPending=false;netQueue=[];netDraining=false;netAppliedRev=-1;netRound=0;netEdit=false;
 }
-function onlineError(e){toast(e?.message==='PERMISSION_DENIED'||e?.code==='PERMISSION_DENIED'?'Firebase のアクセスが拒否されました。ルールと匿名認証を確認してください。':(e?.message||'通信に失敗しました。'));}
+function onlineError(e){
+  const denied=/permission.denied/i.test(String(e?.code||'')+' '+String(e?.message||''));
+  const message=denied?'Firebase のアクセスが拒否されました。ルールと匿名認証を確認してください。':(e?.message||'通信に失敗しました。');
+  toast(message);const status=$('netStatus');if(status){status.textContent=message;status.setAttribute?.('role','alert');}
+}
+function joinProblem(r,uid){
+  if(!r)return 'ルームが見つかりません。招待コードを確認してください。';
+  if(r.v!==Room.VERSION)return 'ゲームのバージョンが異なります。';
+  if(Room.seat(r,uid)>=0)return '';
+  if(r.guest)return 'このルームは満員です。ホストに新しいルームを作成してもらってください。';
+  if(r.status!=='lobby')return 'このルームは対戦中または終了済みです。新しいルームに参加してください。';
+  return '';
+}
 function renderOnline(){
   if(net&&netRoom){renderRoom();return;}
   const ready=OnlineTransport.configured(onlineConfig());
@@ -46,19 +58,27 @@ async function connectRoom(create,code=''){
       for(let tries=0;tries<5;tries++){code=roomCode();result=await t.change(code,r=>r?undefined:Room.create(t.uid,selected));if(result.committed)break;}
     }else{
       const prior=await t.read(code);
-      if(!prior)throw Error('ルームが見つかりません。');
-      if(prior.v!==Room.VERSION)throw Error('ゲームのバージョンが異なります。');
+      const problem=joinProblem(prior,t.uid);if(problem)throw Error(problem);
       if(Room.seat(prior,t.uid)>=0)result={committed:true,room:prior};
-      else result=await t.change(code,r=>Room.join(r,t.uid));
+      else result=await t.change(code,r=>Room.seat(r,t.uid)>=0?undefined:Room.join(r,t.uid));
     }
     if(ticket!==netRequest||screen!=='online'){t.close?.();return;}
-    if(!result?.committed||!result.room||Room.seat(result.room,t.uid)<0)throw Error('ルームに参加できません。満員・終了済みの可能性があります。');
+    if(!result?.committed||!result.room||Room.seat(result.room,t.uid)<0){
+      if(create)throw Error('ルームの作成に失敗しました。再度お試しください。');
+      // Read again for a meaningful diagnosis; an aborted transaction is not proof of a full room.
+      const current=await t.read(code);
+      const problem=joinProblem(current,t.uid);
+      if(problem)throw Error(problem);
+      if(Room.seat(current,t.uid)>=0)result={committed:true,room:current};
+      else throw Error('空席はありますが、参加情報の同期に失敗しました。再度参加してください。');
+    }
+    if(ticket!==netRequest||screen!=='online'){t.close?.();return;}
     netTransport=t;net={code,backend:netBackend};netPending=false;netConnected=false;netEdit=false;netRoom=result.room;netAppliedRev=-1;netRound=0;netQueue=[];netKit=Room.kit(result.room,Room.seat(result.room,t.uid));if(!Room.validKit(netKit))netKit=selected.slice();
     try{localStorage.setItem('goshi-last-room-'+netBackend,code);}catch{}
     netUnconnect=t.connection(v=>{if(ticket!==netRequest)return;netConnected=v;if(screen==='online')renderRoom();else if(screen==='battle'&&!busy&&!netDraining)renderBattle();});
     netUnwatch=t.watch(code,r=>{if(ticket===netRequest)receiveRoom(r);},e=>{if(ticket===netRequest)onlineError(e);});
     receiveRoom(result.room);
-  }catch(e){if(ticket===netRequest){netPending=false;t?.close?.();onlineError(e);renderOnline();}}
+  }catch(e){if(ticket===netRequest){netPending=false;t?.close?.();renderOnline();if(!create&&$('roomCode'))$('roomCode').value=code;onlineError(e);}}
 }
 function renderRoom(){
   if(!net||!netRoom)return;

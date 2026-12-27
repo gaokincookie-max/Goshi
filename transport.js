@@ -3,6 +3,30 @@ const OnlineTransport = (() => {
   const prefix='goshi-rooms-v1';
   const configured=c=>!!(c&&c.apiKey&&c.projectId&&c.databaseURL&&c.appId);
   let cached=null;
+  // Keep a live subscription until the transaction finishes. A one-shot get()
+  // does not guarantee a populated transaction cache in the Firebase SDK.
+  async function changeWithLiveSnapshot(db,roomRef,fn){
+    let stop, latest=null, initialResolve, initialReject;
+    const initial=new Promise((resolve,reject)=>{initialResolve=resolve;initialReject=reject;});
+    try{
+      stop=db.onValue(roomRef,s=>{latest=s.val();initialResolve();},initialReject);
+      await initial;
+      for(let attempt=0;attempt<3;attempt++){
+        let cold=false, calls=0;
+        const x=await db.runTransaction(roomRef,r=>{
+          // Abort rather than write a guessed room if the SDK cache is cold.
+          if(calls++===0 && r===null && latest!==null){cold=true;return undefined;}
+          return fn(r);
+        },{applyLocally:false});
+        if(x.committed || !cold)return {committed:x.committed,room:x.snapshot.val()};
+        // Refresh while the listener is still attached, then retry. Never
+        // bypass the transaction or overwrite a room using an old snapshot.
+        latest=(await db.get(roomRef)).val();
+        if(latest===null)return {committed:false,room:null};
+      }
+      throw Error('ルーム情報の同期に失敗しました。数秒待って再度お試しください。');
+    } finally {stop?.();}
+  }
   async function firebase(config){
     if(!configured(config))throw Error('Firebase の接続設定がありません。');
     const key=JSON.stringify(config);
@@ -19,10 +43,7 @@ const OnlineTransport = (() => {
       uid:a.currentUser.uid,
       async read(code){return (await db.get(ref(code))).val();},
       async change(code,fn){
-        // Prime the transaction cache; an initial null snapshot must not reject a valid existing room.
-        await db.get(ref(code));
-        const x=await db.runTransaction(ref(code),r=>fn(r),{applyLocally:false});
-        return {committed:x.committed,room:x.snapshot.val()};
+        return changeWithLiveSnapshot(db,ref(code),fn);
       },
       watch(code,fn,err){return db.onValue(ref(code),s=>fn(s.val()),err);},
       connection(fn){return db.onValue(db.ref(database,'.info/connected'),s=>fn(s.val()===true));}
@@ -50,5 +71,5 @@ const OnlineTransport = (() => {
       return ()=>channel.removeEventListener('message',cb);
     },connection(fn){fn(true);return ()=>{};},close(){channel.close();}};
   }
-  return {configured,firebase,local};
+  return {configured,firebase,local,changeWithLiveSnapshot};
 })();
