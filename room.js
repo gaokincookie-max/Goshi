@@ -1,7 +1,7 @@
 /* オンラインの純粋な状態遷移。Firebase に依存しないので単体テスト可能。 */
 const Room = (() => {
   const VERSION=1;
-  const validKit=k=>Array.isArray(k)&&k.length===3&&new Set(k).size===3&&k.every(x=>SKILL[x]);
+  const validKit=k=>Array.isArray(k)&&k.length===3&&new Set(k).size===3&&k.every(x=>typeof x==='string'&&Object.hasOwn(SKILL,x));
   const seat=(r,u)=>!r?-1:r.host===u?0:r.guest===u?1:-1;
   const kit=(r,i)=>JSON.parse(i===0?r.hostKit:r.guestKit);
   const game=r=>r?.game?JSON.parse(r.game):null;

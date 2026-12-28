@@ -245,3 +245,10 @@
 .online-kit-option small{display:block;color:var(--muted);font-size:11px;line-height:1.4}
 @media(max-width:520px){.online-kit-option{padding:7px;gap:5px}.online-kit-option .skill-icon{width:25px;height:25px;font-size:17px}.online-kit-option strong{font-size:12px}.online-kit-option small{font-size:10px}.match-tools{gap:3px}}
 .online-kit-grid[hidden]{display:none}
+
+/* 常時能力・一時的な妨害状態 */
+.skill-card.passive-card {border-color:#607f8e;}
+.skill-card.sealed-card {border-color:#df826f;opacity:.72;}
+.effect-status {display:flex;gap:5px;flex-wrap:wrap;justify-content:center;font-size:11px;line-height:1.3;}
+.effect-status span {border:1px solid #6b778c;border-radius:5px;padding:3px 7px;background:rgba(110,130,155,.12);}
+.plan-values {flex-wrap:wrap;}

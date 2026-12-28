@@ -1,0 +1,27 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "goshi-rooms-v1": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && newData.exists() && ((!data.exists() && newData.child('host').val() === auth.uid && newData.child('guest').val() === '' && newData.child('status').val() === 'lobby' && newData.child('rev').val() === 0) || (data.exists() && newData.child('host').val() === data.child('host').val() && newData.child('rev').val() === data.child('rev').val() + 1 && (((data.child('host').val() === auth.uid || data.child('guest').val() === auth.uid) && newData.child('guest').val() === data.child('guest').val()) || (data.child('guest').val() === '' && data.child('status').val() === 'lobby' && newData.child('guest').val() === auth.uid && newData.child('hostKit').val() === data.child('hostKit').val() && newData.child('guestKit').val() === data.child('guestKit').val() && newData.child('hostReady').val() === data.child('hostReady').val() && newData.child('guestReady').val() === data.child('guestReady').val() && newData.child('status').val() === data.child('status').val() && newData.child('round').val() === data.child('round').val() && newData.child('game').val() === data.child('game').val() && newData.child('last').val() === data.child('last').val() && newData.child('endedBy').val() === data.child('endedBy').val()))))",
+        ".validate": "newData.hasChildren(['v','host','guest','hostKit','guestKit','hostReady','guestReady','status','round','rev','game','last','endedBy'])",
+        "v": {".validate": "newData.val() === 1"},
+        "host": {".validate": "newData.isString()"},
+        "guest": {".validate": "newData.isString()"},
+        "hostKit": {".validate": "newData.isString()"},
+        "guestKit": {".validate": "newData.isString()"},
+        "hostReady": {".validate": "newData.isBoolean()"},
+        "guestReady": {".validate": "newData.isBoolean()"},
+        "status": {".validate": "newData.val() === 'lobby' || newData.val() === 'active' || newData.val() === 'finished'"},
+        "round": {".validate": "newData.isNumber() && newData.val() >= 0"},
+        "rev": {".validate": "newData.isNumber() && newData.val() >= 0"},
+        "game": {".validate": "newData.isString()"},
+        "last": {".validate": "newData.isString()"},
+        "endedBy": {".validate": "newData.isString()"},
+        "$other": {".validate": false}
+      }
+    }
+  }
+}
