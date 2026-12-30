@@ -1,5 +1,5 @@
 /* 調整値・能力定義：数値の変更はここから。 */
-const GAME_VERSION = '0.3.0';
+const GAME_VERSION = '0.4.0';
 const RULES = {
   cap: 5, firstStock: 0, secondStock: 1, gain: [1,2,3],
   killPenalty: 1, split: 1, revive: 2, merge: 1,

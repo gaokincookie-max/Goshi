@@ -6,14 +6,17 @@ const Engine = (() => {
   const used=(p,id)=>p.used[id]||0;
   const has=(p,id)=>p.kit.includes(id);
   const revealed=(p,id)=>!!SKILL[id]?.passive||used(p,id)>0;
+  const ruleCache=new WeakMap();
+  const ruleOf=s=>{const spec=s?.regulation;if(!spec)return RULES;if(!ruleCache.has(spec))ruleCache.set(spec,Regulations.rules(spec));return ruleCache.get(spec);};
+  const reviveFee=(p,r=RULES)=>r.reviveCosts?.[Math.min(p.revives||0,r.reviveCosts.length-1)]??r.revive;
   const cost=(p,id,r=RULES)=>{
-    let c=SKILL[id].cost;
+    let c=id==='reduce'?(r.reduceCost??SKILL[id].cost):id==='recoil'?(r.recoilCost??SKILL[id].cost):SKILL[id].cost;
     if(SKILL[id].passive)return 0;
     if(id==='ambush')c=used(p,id)?c:0;
     if(id==='master')c=Math.max(1,c-used(p,id));
-    if(id==='carry')c+=(living(p.h)===1?r.revive:r.split);
+    if(id==='carry')c+=(living(p.h)===1?reviveFee(p,r):r.split);
     if(id==='discharge')c=p.stock;
-    if(c>0&&id!=='discharge'&&has(p,'laststand')&&living(p.h)===1&&ATTACK_SKILLS.has(id))c=Math.max(1,c-1);
+    if(!r.laststandRebate&&c>0&&id!=='discharge'&&has(p,'laststand')&&living(p.h)===1&&ATTACK_SKILLS.has(id))c=Math.max(1,c-1);
     return c+p.tax;
   };
   const gain=(p,i,r=RULES,bonus=0)=>{
@@ -25,9 +28,9 @@ const Engine = (() => {
   };
   function start(kits,first=0,r=RULES){
     if(kits.length!==2||kits.some(k=>k.length!==3||new Set(k).size!==3||k.some(id=>!Object.hasOwn(SKILL,id))))throw Error('編成は異なる3能力が必要');
-    return {p:kits.map((kit,i)=>({h:[1,1],stock:i===first?r.firstStock:r.secondStock,streak:0,turns:0,adjust:false,lost:false,kit:[...kit],used:{},block:"",tax:0,handlock:-1,pred:null,received:null,last:"",lastAtk:-1})),turn:first,ply:0,winner:null};
+    return {p:kits.map((kit,i)=>({h:[1,1],stock:i===first?r.firstStock:r.secondStock,streak:0,turns:0,adjust:false,lost:false,kit:[...kit],used:{},block:"",tax:0,handlock:-1,pred:null,received:null,last:"",lastAtk:-1,...(r.escalating?{revives:0}:{})})),turn:first,ply:0,winner:null,...(r.regulation?{regulation:r.regulation}:{}),...(r.breakthrough?{dry:0}:{})};
   }
-  function legal(s,r=RULES){
+  function legal(s,r=ruleOf(s)){
     if(s.winner!==null)return [];
     const me=s.turn,other=1-me,a=s.p[me],b=s.p[other],A=a.h,B=b.h,out=[];
     const labelHand=i=>i===0?'左':'右';
@@ -38,11 +41,12 @@ const Engine = (() => {
       x.block="";x.tax=0;x.handlock=-1;x.received=null;x.last=kind;
       if(SKILL[kind])x.used[kind]=used(a,kind)+1;
       mutate(x,y);
-      y.received=kind==='attack'&&meta.j!==undefined&&y.h[meta.j]>0?[meta.j,B[meta.j]]:null;
+      if(r.laststandRebate&&has(a,'laststand')&&living(A)===1&&ATTACK_SKILLS.has(kind)&&kind!=='discharge'&&fee-a.tax>=2)x.stock++;
+      y.received=(kind==='attack'||kind==='breakthrough')&&meta.j!==undefined&&y.h[meta.j]>0?[meta.j,B[meta.j]]:null;
       y.lost=living(y.h)<living(B);
       if(y.lost&&has(y,'revivegain')&&b.stock<=1)y.stock++;
       if(b.pred){
-        const category=kind==='attack'?'attack':['split','merge','carry'].includes(kind)?'adjust':'skill';
+        const category=kind==='attack'||kind==='breakthrough'?'attack':['split','merge','carry'].includes(kind)?'adjust':'skill';
         const hit=b.pred.type==='group'?category===b.pred.value:
           meta.realJ===b.pred.value||kind==='double';
         if(hit)y.stock+=b.pred.reward;
@@ -52,16 +56,16 @@ const Engine = (() => {
       x.stock=clamp(x.stock,r);y.stock=clamp(y.stock,r);
       let winner=null;if(!living(x.h))winner=other;else if(!living(y.h))winner=me;
       const p=[];p[me]=x;p[other]=y;
-      out.push({id,label,kind,fee,meta,next:{p,turn:other,ply:s.ply+1,winner}});
+      out.push({id,label,kind,fee,meta,next:{p,turn:other,ply:s.ply+1,winner,...(s.regulation?{regulation:s.regulation}:{}),...(r.breakthrough?{dry:y.lost?0:Math.min(r.breakAfter,(s.dry||0)+1)}:{})}});
     };
     const atk=(i,j,n,kind='attack',fee=0,delta=0,extra=null,nonkill=false,bonus=null)=>{
-      if(kind==='attack'&&a.handlock===i)return;
+      if((kind==='attack'||kind==='breakthrough')&&a.handlock===i)return;
       const result=(B[j]+n+10)%5;
       if(nonkill&&!result)return;
       const msg=labelHand(i)+'手 '+A[i]+(kind==='reduce'?'（減算）':n!==A[i]?'（'+n+'扱い）':'')+' → 相手'+labelHand(j)+'手 '+B[j];
-      emit(kind+':'+i+':'+j+(extra?':'+extra.value:''),msg+(extra?.label?' / '+extra.label:''),kind,fee,(x,y)=>{
+      emit(kind+':'+i+':'+j+(extra?.value!==undefined?':'+extra.value:''),msg+(extra?.label?' / '+extra.label:''),kind,fee,(x,y)=>{
         y.h[j]=result;x.h[i]+=delta;
-        if(kind==='attack'){
+        if(kind==='attack'||kind==='breakthrough'){
           x.lastAtk=i;
           if(result===0)x.stock-=r.killPenalty;
           else{x.stock+=gain(a,i,r);x.streak=Math.min(2,a.streak+1);}
@@ -74,14 +78,15 @@ const Engine = (() => {
         atk(i,j,modifier(A[i]),id,c,0,typeof extra==='function'?extra(i,j):extra,nonkill,bonus);
     };
     for(let i=0;i<2;i++)for(let j=0;j<2;j++)if(A[i]&&B[j])atk(i,j,A[i]);
+    if(r.breakthrough&&(s.dry||0)>=r.breakAfter&&a.stock>=r.breakCost)for(let i=0;i<2;i++)for(let j=0;j<2;j++)if(A[i]>=1&&A[i]<=3&&B[j]&&A[i]+1+B[j]===5)atk(i,j,A[i]+1,'breakthrough',r.breakCost);
     const splits=(kind,fee,keep)=>{
       if(a.adjust||!a.turns)return;
       const total=A[0]+A[1];
       for(let x=1;x<=4;x++){const y=total-x;if(y<1||y>4||x===A[0]&&y===A[1])continue;
-        emit(kind+':'+x+':'+y,A.join('・')+' → '+x+'・'+y,kind,fee,p=>{p.h=[x,y];p.adjust=true;if(keep)p.streak=a.streak;});
+        emit(kind+':'+x+':'+y,A.join('・')+' → '+x+'・'+y,kind,fee,p=>{p.h=[x,y];p.adjust=true;if(r.escalating&&living(A)===1)p.revives=(a.revives||0)+1;if(keep)p.streak=a.streak;});
       }
     };
-    splits('split',living(A)===1?r.revive:r.split,false);
+    splits('split',living(A)===1?reviveFee(a,r):r.split,false);
     if(!a.adjust&&living(A)===2)for(let i=0;i<2;i++)emit('merge:'+i,labelHand(i)+'手に合わせる → '+((A[0]+A[1])%5),'merge',r.merge,p=>{p.h=[0,0];p.h[i]=(A[0]+A[1])%5;p.adjust=true;});
     for(const id of a.kit){
       if(SKILL[id].passive||a.block===id)continue;
@@ -106,8 +111,8 @@ const Engine = (() => {
           if(a.stock!==0)break;
           for(let i=0;i<2;i++)for(let j=0;j<2;j++)if(A[i]===1&&B[j]&&(B[j]+1)%5!==0)atk(i,j,1,id,c);break;
         case 'calm':
-          if(a.streak<2||a.stock<1||a.stock>3)break;
-          for(let i=0;i<2;i++)for(let j=0;j<2;j++)if(A[i]&&B[j]&&A[i]+B[j]===5)atk(i,j,A[i],id,c);break;
+          if(a.streak<2||a.stock<1||a.stock>(r.calmCap??3))break;
+          for(let i=0;i<2;i++)for(let j=0;j<2;j++)if(A[i]&&B[j]&&A[i]+B[j]===5)atk(i,j,A[i],id,c,0,r.calmGain?{apply:x=>x.stock++}:null);break;
         case 'carry':if(a.streak>0)splits(id,c,true);break;
         case 'ambush':
           for(let i=0;i<2;i++)for(let j=0;j<2;j++)if(A[i]===3&&B[j])atk(i,j,2,id,c);break;
@@ -121,7 +126,7 @@ const Engine = (() => {
         case 'infight':
           if(living(B)===2)for(let j=0;j<2;j++)emit(id+':'+j,'相手'+labelHand(1-j)+'手 → '+labelHand(j)+'手',id,c,(x,y)=>y.h[j]=(B[0]+B[1])%5,{j,realJ:j});break;
         case 'discharge':
-          if(a.stock>=3&&a.stock<=4)for(let j=0;j<2;j++)if(B[j])emit(id+':'+j,'ストック '+a.stock+' → 相手'+labelHand(j)+'手',id,c,(x,y)=>y.h[j]=(B[j]+a.stock)%5,{j,realJ:j});break;
+          if(a.stock>=3&&a.stock<=4&&(!r.dischargeHybrid||living(A)===2||a.stock===4))for(let j=0;j<2;j++)if(B[j])emit(id+':'+j,'ストック '+a.stock+' → 相手'+labelHand(j)+'手',id,c,(x,y)=>y.h[j]=(B[j]+a.stock)%5,{j,realJ:j});break;
         case 'mutual':
           if(living(A)===2&&living(B)===2)for(let i=0;i<2;i++)for(let j=0;j<2;j++)emit(id+':'+i+':'+j,'自分'+labelHand(i)+'手・相手'+labelHand(j)+'手を撃破',id,c,(x,y)=>{x.h[i]=0;y.h[j]=0;},{i,j,realJ:j});break;
         case 'echo':
@@ -147,8 +152,8 @@ const Engine = (() => {
     }
     return out;
   }
-  const apply=(s,id,r=RULES)=>{const m=legal(s,r).find(x=>x.id===id);if(!m)throw Error('不正な行動: '+id);return m.next;};
+  const apply=(s,id,r=ruleOf(s))=>{const m=legal(s,r).find(x=>x.id===id);if(!m)throw Error('不正な行動: '+id);return m.next;};
   const publicView=(s,viewer)=>({...s,p:s.p.map((p,i)=>({...p,h:[...p.h],kit:i===viewer?[...p.kit]:p.kit.filter(id=>revealed(p,id)),used:{...p.used},pred:i===viewer||p.pred?.kind==='decoy'?p.pred:p.pred?{kind:p.pred.kind}:null}))});
-  const key=s=>JSON.stringify([s.turn,...s.p.map(p=>[p.h,p.stock,p.streak,p.adjust,!!p.turns,p.lost,p.block,p.tax,p.handlock,p.received,p.pred,p.last,p.lastAtk,p.kit.map(id=>[id,id==='master'?Math.min(2,used(p,id)):Math.min(1,used(p,id))])])]);
-  return {start,legal,apply,cost,publicView,key,used,living,revealed,gain};
+  const key=s=>JSON.stringify([s.turn,...(s.regulation?[s.regulation,s.dry??null]:[]),...s.p.map(p=>[p.h,p.stock,p.streak,p.adjust,!!p.turns,p.lost,p.block,p.tax,p.handlock,p.received,p.pred,p.last,p.lastAtk,...(p.revives!==undefined?[Math.min(p.revives,5)]:[]),p.kit.map(id=>[id,id==='master'?Math.min(2,used(p,id)):Math.min(1,used(p,id))])])]);
+  return {start,legal,apply,cost,publicView,key,used,living,revealed,gain,ruleOf,reviveFee};
 })();

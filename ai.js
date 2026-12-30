@@ -5,13 +5,13 @@ const AI = (() => {
     const pool=SKILLS.filter(s=>!hiddenOnly||!s.passive).map(s=>s.id).filter(id=>!known.includes(id)),kit=[...known];
     while(kit.length<3){const at=Math.floor(rng()*pool.length);kit.push(pool.splice(at,1)[0]);}return kit;
   }
-  const coarse=s=>'tempo:'+JSON.stringify([s.turn,...s.p.map(p=>[p.h.slice().sort(),p.stock,p.streak])]);
+  const coarse=s=>'tempo:'+JSON.stringify([s.turn,...s.p.map(p=>[p.h.slice().sort(),p.stock,p.streak,Math.min(p.revives??0,5)]),s.dry??0]);
   function note(seen,s){for(const key of [Engine.key(s),coarse(s)])seen.set(key,(seen.get(key)||0)+1);return seen;}
   function score(s,who){
     if(s.winner!==null)return s.winner===who?1000:-1000;
-    const a=s.p[who],b=s.p[1-who],th=(x,y)=>y.h.filter(n=>n&&x.h.some(m=>m&&m+n===5)).length;
+    const a=s.p[who],b=s.p[1-who],r=Engine.ruleOf(s),th=(x,y)=>y.h.filter(n=>n&&x.h.some(m=>m&&m+n===5)).length;
     const situ=p=>(p.pred?.reward||0)*.09-(p.block?.length?.14:0)-p.tax*.16-(p.handlock>=0?.28:0);
-    return 2.6*(Engine.living(a.h)-Engine.living(b.h))+.55*(a.stock-b.stock)+.14*(a.streak-b.streak)+.27*(th(a,b)-th(b,a))+situ(a)-situ(b);
+    return 2.6*(Engine.living(a.h)-Engine.living(b.h))+.55*(a.stock-b.stock)+.14*(a.streak-b.streak)+.27*(th(a,b)-th(b,a))+situ(a)-situ(b)+(r.escalating ? .25*(Engine.reviveFee(b,r)-Engine.reviveFee(a,r)) : 0);
   }
   function search(s,d,who,alpha,beta,r){
     if(!d||s.winner!==null)return score(s,who)+(s.winner===who?d:s.winner!==null?-d:0);
@@ -20,7 +20,7 @@ const AI = (() => {
     for(const m of moves){const v=search(m.next,d-1,who,alpha,beta,r);if(max){best=Math.max(best,v);alpha=Math.max(alpha,best);}else{best=Math.min(best,v);beta=Math.min(beta,best);}if(beta<=alpha)break;}
     return best;
   }
-  function choose(s,level='normal',seen=new Map(),r=RULES,rng=Math.random){
+  function choose(s,level='normal',seen=new Map(),r=Engine.ruleOf(s),rng=Math.random){
     const who=s.turn,actual=Engine.legal(s,r);if(!actual.length)return null;
     if(level==='random')return pickRandom(actual,rng);
     // A hidden guess is not visible to the opponent, including via its payout.

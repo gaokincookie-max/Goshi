@@ -4,9 +4,11 @@ const Room = (() => {
   const validKit=k=>Array.isArray(k)&&k.length===3&&new Set(k).size===3&&k.every(x=>typeof x==='string'&&Object.hasOwn(SKILL,x));
   const seat=(r,u)=>!r?-1:r.host===u?0:r.guest===u?1:-1;
   const kit=(r,i)=>JSON.parse(i===0?r.hostKit:r.guestKit);
-  const game=r=>r?.game?JSON.parse(r.game):null;
+  const game=r=>r?.game&&r.status!=='lobby'?JSON.parse(r.game):null;
+  const regulation=r=>Regulations.normalize(r?.game?JSON.parse(r.game).regulation:null);
+  const lobbyGame=s=>JSON.stringify({regulation:Regulations.normalize(s)});
   const bump=(r,p)=>({...r,...p,rev:r.rev+1});
-  const create=(uid,k)=>validKit(k)?{v:VERSION,host:uid,guest:'',hostKit:JSON.stringify(k),guestKit:'[]',hostReady:false,guestReady:false,status:'lobby',round:0,rev:0,game:'',last:'',endedBy:''}:undefined;
+  const create=(uid,k,s=Regulations.preset())=>validKit(k)?{v:VERSION,host:uid,guest:'',hostKit:JSON.stringify(k),guestKit:'[]',hostReady:false,guestReady:false,status:'lobby',round:0,rev:0,game:lobbyGame(s),last:'',endedBy:''}:undefined;
   function join(r,uid){
     if(!r||r.v!==VERSION)return;
     if(seat(r,uid)>=0)return r;
@@ -17,12 +19,17 @@ const Room = (() => {
     const i=seat(r,uid);if(i<0||r.status!=='lobby'||!validKit(k))return;
     return bump(r,i===0?{hostKit:JSON.stringify(k),hostReady:false}:{guestKit:JSON.stringify(k),guestReady:false});
   }
-  function ready(r,uid,k,value,first){
-    const i=seat(r,uid);if(i<0||r.status!=='lobby'||!r.guest||!validKit(k))return;
+  function settings(r,uid,s){
+    if(seat(r,uid)!==0||r.status!=='lobby'||!Regulations.valid(s))return;
+    if(Regulations.signature(s)===Regulations.signature(regulation(r)))return;
+    return bump(r,{game:lobbyGame(s),hostReady:false,guestReady:false});
+  }
+  function ready(r,uid,k,value,first,expected){
+    const i=seat(r,uid);if(i<0||r.status!=='lobby'||!r.guest||!validKit(k)||expected!==undefined&&expected!==Regulations.signature(regulation(r)))return;
     const n=bump(r,i===0?{hostKit:JSON.stringify(k),hostReady:value}:{guestKit:JSON.stringify(k),guestReady:value});
     if(n.hostReady&&n.guestReady){
       if(!validKit(kit(n,0))||!validKit(kit(n,1)))return;
-      n.status='active';n.round++;n.game=JSON.stringify(Engine.start([kit(n,0),kit(n,1)],first===1?1:0));n.last='';n.endedBy='';
+      n.status='active';n.round++;n.game=JSON.stringify(Engine.start([kit(n,0),kit(n,1)],first===1?1:0,Regulations.rules(regulation(n))));n.last='';n.endedBy='';
     }
     return n;
   }
@@ -39,7 +46,7 @@ const Room = (() => {
   }
   function rematch(r,uid,round){
     if(seat(r,uid)<0||r.status!=='finished'||r.round!==round)return;
-    return bump(r,{status:'lobby',hostReady:false,guestReady:false,game:'',last:'',endedBy:''});
+    return bump(r,{status:'lobby',hostReady:false,guestReady:false,game:lobbyGame(regulation(r)),last:'',endedBy:''});
   }
-  return {VERSION,validKit,seat,kit,game,create,join,edit,ready,action,resign,rematch};
+  return {VERSION,validKit,seat,kit,game,regulation,settings,create,join,edit,ready,action,resign,rematch};
 })();

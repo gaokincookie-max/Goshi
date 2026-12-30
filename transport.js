@@ -38,7 +38,7 @@ const OnlineTransport = (() => {
     const a=auth.getAuth(instance);
     await a.authStateReady();
     if(!a.currentUser)await auth.signInAnonymously(a);
-    const database=db.getDatabase(instance),ref=code=>db.ref(database,prefix+'/v030_'+code);
+    const database=db.getDatabase(instance),ref=code=>db.ref(database,prefix+'/v040_'+code);
     const transport={
       uid:a.currentUser.uid,
       async read(code){return (await db.get(ref(code))).val();},
@@ -52,11 +52,11 @@ const OnlineTransport = (() => {
   }
   function local(){
     // Two independent tabs on the same origin only. Not a network service.
-    const p='goshi-local-test-v030:',key='goshi-local-uid-v1';
+    const p='goshi-local-test-v040:',key='goshi-local-uid-v1';
     let uid=sessionStorage.getItem(key);
     if(!uid){uid='local-'+crypto.randomUUID();sessionStorage.setItem(key,uid);}
     const read=code=>JSON.parse(localStorage.getItem(p+code)||'null');
-    const channel=new BroadcastChannel('goshi-local-test-v030');
+    const channel=new BroadcastChannel('goshi-local-test-v040');
     const change=async(code,fn)=>{
       const apply=()=>{
         const next=fn(read(code));if(next===undefined)return {committed:false,room:read(code)};
